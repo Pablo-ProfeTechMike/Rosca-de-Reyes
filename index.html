@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <link rel="icon" href="https://i.pinimg.com/originals/ba/f6/c3/baf6c3238ea7ea5e77ebe4d2d42487fa.gif">
+    <title>Juego de la Rosca de Reyes - Offline</title>
+    <!-- Cargamos Tailwind desde CDN para el primer uso, el Service Worker lo cacheará -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            background-color: #fff7ed;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            cursor: none; 
+            overflow: hidden;
+            height: 100vh;
+            width: 100vw;
+            margin: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            touch-action: none;
+        }
+
+        .game-container {
+            width: 95%;
+            max-width: 500px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        .game-card {
+            background: white;
+            padding: 1.5rem;
+            border-radius: 2rem;
+            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.15);
+            text-align: center;
+            width: 100%;
+            position: relative;
+            z-index: 10;
+        }
+
+        @media (min-width: 768px) {
+            .game-card { padding: 2.5rem; }
+        }
+
+        .rosca-stage {
+            position: relative;
+            width: 100%;
+            aspect-ratio: 1 / 1;
+            max-width: 350px;
+            margin: 1rem auto;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .slice-group {
+            cursor: pointer;
+            transition: transform 0.6s cubic-bezier(0.34, 1.56, 0.64, 1);
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        .slice-group.cut {
+            transform: scale(1.1) translate(var(--move-x), var(--move-y));
+            opacity: 0.5;
+            pointer-events: none;
+        }
+
+        #knife {
+            position: fixed;
+            pointer-events: none;
+            z-index: 9999;
+            width: 60px;
+            height: 60px;
+            transform: translate(-50%, -50%) rotate(-45deg);
+            filter: drop-shadow(2px 4px 6px rgba(0,0,0,0.3));
+            display: none;
+        }
+
+        @media (min-width: 768px) {
+            #knife { width: 80px; height: 80px; }
+        }
+
+        .knife-anim {
+            animation: slash 0.3s ease-in-out;
+        }
+
+        @keyframes slash {
+            0% { transform: translate(-50%, -50%) rotate(-45deg) translateY(0); }
+            50% { transform: translate(-50%, -50%) rotate(-10deg) translateY(40px); }
+            100% { transform: translate(-50%, -50%) rotate(-45deg) translateY(0); }
+        }
+
+        .message-overlay {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 90%;
+            pointer-events: none;
+            z-index: 100;
+        }
+
+        .status-badge {
+            background: white;
+            padding: 1rem;
+            border-radius: 1rem;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.2);
+            border: 3px solid;
+            display: none;
+            animation: popIn 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+        }
+
+        @keyframes popIn {
+            0% { transform: scale(0.5); opacity: 0; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Cuchillo personalizado -->
+    <div id="knife">
+        <svg viewBox="0 0 512 512">
+            <path fill="#94a3b8" d="M499.1 6.3c-8.1-8.1-21.2-8.1-29.3 0L242.2 233.9c-26.6-6.4-55.5-1.9-78.7 13.9L23.4 345.2c-31.2 31.2-31.2 81.8 0 113s81.8 31.2 113 0l97.4-140.1c15.8-23.2 20.3-52.1 13.9-78.7L499.1 35.6c8.1-8.1 8.1-21.2 0-29.3z"/>
+            <path fill="#475569" d="M107.1 413c-9.4 9.4-24.6 9.4-33.9 0s-9.4-24.6 0-33.9 24.6-9.4 33.9 0 9.4 24.6 0 33.9z"/>
+        </svg>
+    </div>
+
+    <div class="game-container">
+        <div class="game-card">
+            <h1 class="text-2xl md:text-3xl font-black text-orange-600 uppercase tracking-tighter">Rosca de Reyes 👑</h1>
+            <p class="text-sm md:text-base text-gray-500 font-bold italic">¡Hay 3 niños escondidos!</p>
+
+            <div class="rosca-stage">
+                <svg id="rosca-svg" viewBox="0 0 400 400" class="w-full h-full"></svg>
+                
+                <div class="message-overlay">
+                    <div id="msg-win" class="status-badge border-red-500 text-red-600">
+                        <p class="text-xl md:text-2xl font-black">¡TE TOCÓ EL NIÑO!</p>
+                        <p class="text-xs md:text-base font-bold">Te tocan los tamales el 2 de febrero 🫔</p>
+                    </div>
+                    <div id="msg-safe" class="status-badge border-green-500 text-green-600">
+                        <p class="text-xl md:text-2xl font-black">¡TE SALVASTE!</p>
+                        <p class="text-xs md:text-base font-bold">No te tocan los tamales ✨</p>
+                    </div>
+                    <div id="msg-finished" class="status-badge border-orange-500 text-orange-700">
+                        <p class="text-xl md:text-2xl font-black uppercase">Se terminó la rosca</p>
+                        <p class="text-xs md:text-base font-bold">¡Gracias por participar! 🥯</p>
+                    </div>
+                </div>
+            </div>
+
+            <button id="next-btn" class="hidden w-full bg-orange-500 text-white font-black py-3 md:py-4 rounded-xl shadow-lg hover:bg-orange-600 active:scale-95 transition-all uppercase tracking-widest text-sm md:text-base">
+                Siguiente Pieza
+            </button>
+            <button id="reset-btn" class="hidden w-full bg-red-600 text-white font-black py-3 md:py-4 rounded-xl shadow-lg hover:bg-red-700 active:scale-95 transition-all uppercase tracking-widest text-sm md:text-base">
+                Reiniciar Juego
+            </button>
+        </div>
+    </div>
+
+    <script>
+        // --- LOGICA DE MODO OFFLINE (SERVICE WORKER IN-PAGE) ---
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                const swCode = `
+                    const CACHE_NAME = 'rosca-v1';
+                    const ASSETS = [
+                        '${window.location.href}',
+                        'https://cdn.tailwindcss.com'
+                    ];
+
+                    self.addEventListener('install', (event) => {
+                        event.waitUntil(
+                            caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS))
+                        );
+                    });
+
+                    self.addEventListener('fetch', (event) => {
+                        event.respondWith(
+                            caches.match(event.request).then((response) => {
+                                return response || fetch(event.request);
+                            })
+                        );
+                    });
+                `;
+                const blob = new Blob([swCode], { type: 'application/javascript' });
+                const swUrl = URL.createObjectURL(blob);
+                navigator.serviceWorker.register(swUrl).catch(err => console.log('SW error:', err));
+            });
+        }
+
+        // --- VARIABLES DEL JUEGO ---
+        const svg = document.getElementById('rosca-svg');
+        const knife = document.getElementById('knife');
+        const msgWin = document.getElementById('msg-win');
+        const msgSafe = document.getElementById('msg-safe');
+        const msgFinished = document.getElementById('msg-finished');
+        const nextBtn = document.getElementById('next-btn');
+        const resetBtn = document.getElementById('reset-btn');
+
+        const SLICES = 8;
+        let ninoPositions = [];
+        let slicesCut = 0;
+        let isWaitingForNext = false;
+
+        // --- AUDIO ENGINE ---
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        let audioCtx;
+        const VOLUME = 0.95;
+
+        function initAudio() {
+            if (!audioCtx) audioCtx = new AudioContextClass();
+        }
+
+        function playSound(type) {
+            initAudio();
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            
+            const oscillator = audioCtx.createOscillator();
+            const gainNode = audioCtx.createGain();
+            oscillator.connect(gainNode);
+            gainNode.connect(audioCtx.destination);
+            
+            const now = audioCtx.currentTime;
+
+            if (type === 'cut') {
+                oscillator.type = 'sawtooth';
+                oscillator.frequency.setValueAtTime(400, now);
+                oscillator.frequency.exponentialRampToValueAtTime(50, now + 0.15);
+                gainNode.gain.setValueAtTime(VOLUME * 0.5, now);
+                gainNode.gain.exponentialRampToValueAtTime(0.01, now + 0.15);
+                oscillator.start(now);
+                oscillator.stop(now + 0.15);
+            } else if (type === 'safe') {
+                oscillator.type = 'sine';
+                oscillator.frequency.setValueAtTime(800, now);
+                oscillator.frequency.exponentialRampToValueAtTime(1200, now + 0.1);
+                gainNode.gain.setValueAtTime(VOLUME * 0.4, now);
+                gainNode.gain.exponentialRampToValueAtTime(0.01, now + 0.2);
+                oscillator.start(now);
+                oscillator.stop(now + 0.2);
+            } else if (type === 'win') {
+                oscillator.type = 'square';
+                oscillator.frequency.setValueAtTime(523.25, now);
+                oscillator.frequency.setValueAtTime(659.25, now + 0.1);
+                oscillator.frequency.setValueAtTime(783.99, now + 0.2);
+                gainNode.gain.setValueAtTime(VOLUME * 0.4, now);
+                gainNode.gain.exponentialRampToValueAtTime(0.01, now + 0.4);
+                oscillator.start(now);
+                oscillator.stop(now + 0.4);
+            }
+        }
+
+        // --- CONTROLES DE POSICION ---
+        const updateKnifePos = (x, y) => {
+            knife.style.display = 'block';
+            knife.style.left = x + 'px';
+            knife.style.top = y + 'px';
+        };
+
+        document.addEventListener('mousemove', (e) => updateKnifePos(e.clientX, e.clientY));
+        document.addEventListener('touchstart', (e) => {
+            const touch = e.touches[0];
+            updateKnifePos(touch.clientX, touch.clientY);
+            initAudio();
+        }, { passive: true });
+        document.addEventListener('touchmove', (e) => {
+            const touch = e.touches[0];
+            updateKnifePos(touch.clientX, touch.clientY);
+        }, { passive: true });
+
+        // --- CICLO DE JUEGO ---
+        function setup() {
+            svg.innerHTML = '';
+            hideMessages();
+            nextBtn.classList.add('hidden');
+            resetBtn.classList.add('hidden');
+            slicesCut = 0;
+            isWaitingForNext = false;
+            
+            ninoPositions = [];
+            while(ninoPositions.length < 3) {
+                let pos = Math.floor(Math.random() * SLICES);
+                if(!ninoPositions.includes(pos)) ninoPositions.push(pos);
+            }
+
+            for (let i = 0; i < SLICES; i++) drawSlice(i);
+        }
+
+        function hideMessages() {
+            msgWin.style.display = 'none';
+            msgSafe.style.display = 'none';
+            msgFinished.style.display = 'none';
+        }
+
+        function drawSlice(index) {
+            const angleStep = 360 / SLICES;
+            const startAngle = index * angleStep;
+            const endAngle = (index + 1) * angleStep;
+            const startRad = (startAngle - 90) * Math.PI / 180;
+            const endRad = (endAngle - 90) * Math.PI / 180;
+            const midRad = (startRad + endRad) / 2;
+
+            const rOut = 180; const rIn = 60;
+            const x1 = 200 + rOut * Math.cos(startRad);
+            const y1 = 200 + rOut * Math.sin(startRad);
+            const x2 = 200 + rOut * Math.cos(endRad);
+            const y2 = 200 + rOut * Math.sin(endRad);
+            const x3 = 200 + rIn * Math.cos(endRad);
+            const y3 = 200 + rIn * Math.sin(endRad);
+            const x4 = 200 + rIn * Math.cos(startRad);
+            const y4 = 200 + rIn * Math.sin(startRad);
+
+            const pathData = `M ${x1} ${y1} A ${rOut} ${rOut} 0 0 1 ${x2} ${y2} L ${x3} ${y3} A ${rIn} ${rIn} 0 0 0 ${x4} ${y4} Z`;
+
+            const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
+            g.setAttribute("class", "slice-group");
+            
+            const moveDist = 60;
+            const moveX = Math.cos(midRad) * moveDist;
+            const moveY = Math.sin(midRad) * moveDist;
+            g.style.setProperty('--move-x', `${moveX}px`);
+            g.style.setProperty('--move-y', `${moveY}px`);
+
+            const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+            path.setAttribute("d", pathData);
+            path.setAttribute("fill", index % 2 === 0 ? "#fcd34d" : "#fbbf24");
+            path.setAttribute("stroke", "#92400e");
+            path.setAttribute("stroke-width", "2");
+
+            const deco = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+            deco.setAttribute("cx", 200 + (rOut-30) * Math.cos(midRad));
+            deco.setAttribute("cy", 200 + (rOut-30) * Math.sin(midRad));
+            deco.setAttribute("r", "10");
+            deco.setAttribute("fill", index % 3 === 0 ? "#ef4444" : "#22c55e");
+
+            g.appendChild(path); g.appendChild(deco);
+
+            const handleAction = (e) => {
+                if(isWaitingForNext) return;
+                e.preventDefault();
+                playSound('cut');
+                knife.classList.remove('knife-anim');
+                void knife.offsetWidth;
+                knife.classList.add('knife-anim');
+                g.classList.add('cut');
+                slicesCut++;
+                checkResult(index, midRad);
+            };
+
+            g.addEventListener('click', handleAction);
+            svg.appendChild(g);
+        }
+
+        function checkResult(index, rad) {
+            hideMessages();
+            isWaitingForNext = true;
+
+            if (ninoPositions.includes(index)) {
+                setTimeout(() => playSound('win'), 100);
+                drawNino(rad);
+                msgWin.style.display = 'block';
+            } else {
+                setTimeout(() => playSound('safe'), 100);
+                msgSafe.style.display = 'block';
+            }
+
+            if (slicesCut === SLICES) {
+                setTimeout(() => {
+                    hideMessages();
+                    msgFinished.style.display = 'block';
+                    resetBtn.classList.remove('hidden');
+                    nextBtn.classList.add('hidden');
+                }, 1500);
+            } else {
+                nextBtn.classList.remove('hidden');
+            }
+        }
+
+        function drawNino(rad) {
+            const dist = 120;
+            const x = 200 + dist * Math.cos(rad);
+            const y = 200 + dist * Math.sin(rad);
+            const nino = document.createElementNS("http://www.w3.org/2000/svg", "g");
+            const body = document.createElementNS("http://www.w3.org/2000/svg", "ellipse");
+            body.setAttribute("cx", x); body.setAttribute("cy", y + 10);
+            body.setAttribute("rx", "15"); body.setAttribute("ry", "20");
+            body.setAttribute("fill", "white"); body.setAttribute("stroke", "#ddd");
+            const head = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+            head.setAttribute("cx", x); head.setAttribute("cy", y - 10);
+            head.setAttribute("r", "12"); head.setAttribute("fill", "#ffdbac");
+            nino.appendChild(body); nino.appendChild(head);
+            svg.appendChild(nino);
+        }
+
+        nextBtn.onclick = () => {
+            hideMessages();
+            nextBtn.classList.add('hidden');
+            isWaitingForNext = false;
+        };
+
+        resetBtn.onclick = setup;
+        window.onload = setup;
+    </script>
+</body>
+</html>
